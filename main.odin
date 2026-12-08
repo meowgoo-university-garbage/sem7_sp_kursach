@@ -30,6 +30,8 @@ TIME_SCHEDULER_QUANT    :: 20
 TIME_PROCESS_READ       :: 7
 TIME_PROCESS_WRITE      :: 7
 
+Address :: distinct u64
+ADDRESS_NULL :: Address(0)
 
 Sector :: struct {
     data : [1]u8,
@@ -42,6 +44,104 @@ Track :: struct {
 Drive :: struct {
     tracks : []Track,
     headPos : int,
+}
+
+Cache_Buffer :: struct {
+    address : Address,
+    sector  : Sector,
+}
+
+// Cache_Segment :: struct {
+//     buffers : QQ(Cache_Buffer),
+// }
+
+CacheLRU :: struct {
+    // short term
+    lhs : [dynamic]Cache_Buffer,
+    // long term
+    rhs : [dynamic]Cache_Buffer,
+
+    size_total : int,
+    size_rhs   : int,
+}
+
+cache_make :: proc (totalSize, ltSize : int) -> CacheLRU {
+    assert(totalSize >= 2)
+    assert(ltSize < totalSize)
+
+    cache := CacheLRU{
+        size_total = totalSize,
+        size_rhs   = ltSize,
+    }
+
+    return cache
+}
+
+cache_add :: proc (cache : ^CacheLRU, buffer : Cache_Buffer) {
+    inject_at(&cache.lhs, 0, buffer)
+
+    if len(cache.lhs) + len(cache.rhs) > cache.size_total {
+        li := len(cache.lhs) - 1
+        ordered_remove(&cache.lhs, li)
+    }
+}
+
+cache_tryRetrieve :: proc (cache : ^CacheLRU, address : Address) -> (buffer : Cache_Buffer, ok : bool = false) {
+    if address == ADDRESS_NULL { return }
+
+    for buf, i in cache.lhs {
+        if buf.address != address { continue }
+        buffer = buf
+        ordered_remove(&cache.lhs, i)
+        ok = true
+        break
+    }
+
+    for buf, i in cache.rhs {
+        if ok { break }
+        if buf.address != address { continue }
+        buffer = buf
+        ordered_remove(&cache.rhs, i)
+        ok = true
+        break
+    }
+
+    if ok {
+        inject_at(&cache.rhs, 0, buffer)
+
+        if len(cache.rhs) > cache.size_rhs {
+            ri := len(cache.rhs) - 1
+
+            movedBuffer := cache.rhs[ri]
+            ordered_remove(&cache.rhs, ri)
+            inject_at(&cache.lhs, 0, movedBuffer)
+
+            if len(cache.lhs) + len(cache.rhs) > cache.size_total {
+                li := len(cache.lhs) - 1
+                ordered_remove(&cache.lhs, li)
+            }
+        }
+    }
+
+    return
+}
+
+cache_print :: proc (cache : CacheLRU) {
+    for buf in cache.lhs {
+        fmt.printf("%v ", buf.address)
+    }
+
+    fmt.print("| ")
+
+    for buf in cache.rhs {
+        fmt.printf("%v ", buf.address)
+    }
+
+    for _ in 0 ..< (len(cache.rhs) - cache.size_rhs) {
+        fmt.printf("- ")
+    }
+
+    fmt.println()
 }
 
 makeDrive :: proc (trackCount : int) -> Drive {
@@ -58,7 +158,29 @@ deleteDrive :: proc (drive : Drive) {
 }
 
 main :: proc () {
-    fmt.println("Hello, World!")
-    fmt.println(TIME_ROTATION_FULL)
-    fmt.println(TIME_ROTATION_SECTOR)
+    cache := cache_make(10, 2)
+
+    cache_add(&cache, Cache_Buffer{ address = 1 })
+    cache_print(cache)
+
+    data : Cache_Buffer
+    ok : bool
+
+    data, ok = cache_tryRetrieve(&cache, 1)
+    cache_print(cache)
+
+    cache_add(&cache, Cache_Buffer{ address = 3 })
+    cache_print(cache)
+
+    cache_add(&cache, Cache_Buffer{ address = 5 })
+    cache_print(cache)
+
+    data, ok = cache_tryRetrieve(&cache, 3)
+    cache_print(cache)
+
+    data, ok = cache_tryRetrieve(&cache, 1)
+    cache_print(cache)
+
+    data, ok = cache_tryRetrieve(&cache, 5)
+    cache_print(cache)
 }
