@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:math/rand"
 import "core:slice"
+import "core:math"
 
 // NOTE: My group number is 2, therefore my task is
 // (2 % 4) + 1 = 2 + 1 = 3
@@ -72,10 +73,6 @@ Cache_Buffer :: struct {
     address : Address,
     sector  : Sector,
 }
-
-// Cache_Segment :: struct {
-//     buffers : QQ(Cache_Buffer),
-// }
 
 CacheLRU :: struct {
     // short term
@@ -240,7 +237,7 @@ time
 
 SyscallType :: enum { Read, Write } 
 
-WorkType :: enum { None, Processing, Syscall, Waiting }
+WorkType :: enum { None, DelayBeforeWork, Processing, Syscall, Waiting }
 
 Process :: struct {
     pid                 : int,
@@ -261,7 +258,6 @@ EventType :: enum {
 Event :: struct {
     type : EventType,
     time : f64,
-    pid  : int,
 }
 
 main :: proc () {
@@ -276,86 +272,132 @@ main :: proc () {
 
     append(&events, Event{
         type = .QuantEnd,
-        time = time + TIME_SCHEDULER_QUANT,
+        time = 0,
     })
 
     currentProcess := 0
 
     isExecutingProcess := true
 
+    alreadyCreatedTempUpdate := false
+
+    quantElapsed : f64 = 9999
+
     for true {
-        {
-            b : [1]u8
-            os.read(os.stdin, b[:])
-            if b == cast(u8)'q' {
-                fmt.println("Quitting")
-                break
-            }
-        }
+        process := &processes[currentProcess]
 
         if len(events) == 0 {
             fmt.println("Events exhausted")
             break
         }
 
-        process := &processes[currentProcess]
-
         slice.sort_by_key(events[:], proc (e : Event) -> f64 { return e.time })
-        eventNext := events[0]
+        event := events[0]
         ordered_remove(&events, 0)
 
-        timeDelta := eventNext.time - time
-        time = eventNext.time
+        timeDelta := event.time - time
+        time = event.time
+
+        if timeDelta > 0 {
+            {
+                b : [1]u8
+                os.read(os.stdin, b[:])
+                if b == cast(u8)'q' {
+                    fmt.println("Quitting")
+                    break
+                }
+            }
+
+            fmt.printfln("T: %.4v, %v", time, event.type)
+        }
+
+        quantElapsed += timeDelta
 
         if isExecutingProcess && process.processingRemaining > 0 {
             process.processingRemaining -= timeDelta
-            if process.processingRemaining > 0 && process.processingRemaining <= 0.0001 { process.processingRemaining = 0 }
+            if math.abs(process.processingRemaining) <= 0.00001 { process.processingRemaining = 0 }
 
             if process.processingRemaining > 0 {
-                append(&events, Event{
-                    type = .Update,
-                    time = time + process.processingRemaining,
-                    pid = process.pid
-                })
+                if !alreadyCreatedTempUpdate {
+                    alreadyCreatedTempUpdate = true
+                    append(&events, Event{
+                        type = .Update,
+                        time = time + process.processingRemaining,
+                    })
+                }
             }
             else if process.processingRemaining < 0 {
-                fmt.panicf("Processing is %v", process.processingRemaining)
+                fmt.panicf("Processing is %v, missing an update somewhere", process.processingRemaining)
             }
             else {
                 if process.syscall == .Read && process.work == .Syscall {
                     process.work = .Waiting
+                    append(&events, Event{
+                        type = .QuantEnd,
+                        time = time + 0,
+                    })
 
                     // TODO: add new request to queue
                 }
 
                 if process.syscall == .Read && process.work == .Processing {
                     process.work = .None
+
+                    fmt.println("Process %v finished analyzing data")
+                }
+
+                if process.syscall == .Write && process.work == .Syscall {
+                    process.work = .Waiting
+                    append(&events, Event{
+                        type = .QuantEnd,
+                        time = time + 0,
+                    })
+
+                    // TODO: add new request to queue
                 }
 
                 if process.syscall == .Write && process.work == .Processing {
                     process.work = .Syscall
                     process.processingRemaining = TIME_SYSCALL_WRITE
 
+                    fmt.printfln("Process %v executes WRITE syscall", process.pid)
+
                     append(&events, Event{
                         type = .Update,
                         time = time + process.processingRemaining,
-                        pid = process.pid
                     })
                 }
 
-                if process.syscall == .Write && process.work == .Syscall {
-                    process.work = .Waiting
+                if process.work == .DelayBeforeWork {
+                    readInsteadOfWrite := rand.float32() < 0.5
+                    if readInsteadOfWrite {
+                        fmt.printfln("Process %v executes READ syscall", process.pid)
 
-                    // TODO: add new request to queue
+                        process.work    = .Syscall
+                        process.syscall = .Read
+                        process.requestedAddress = genAddress()
+                        process.processingRemaining = TIME_SYSCALL_READ
+                    }
+                    else {
+                        fmt.printfln("Process %v prepares data for writing", process.pid)
+
+                        process.work    = .Processing
+                        process.syscall = .Write
+                        process.requestedAddress = genAddress()
+                        process.processingRemaining = TIME_PROCESS_WRITE
+                    }
+
+                    append(&events, Event{
+                        type = .Update,
+                        time = time + process.processingRemaining,
+                    })
                 }
             }
         }
 
-        fmt.printfln("T: %v, %v", time, eventNext.type)
-        switch eventNext.type {
-        case .Update:
-        case .QuantEnd:
-            fmt.printfln("Pausing process %v", processes[currentProcess].pid)
+        if quantElapsed >= TIME_SCHEDULER_QUANT || (event.type == .QuantEnd && process.work == .Waiting) {
+            fmt.printfln("Pausing process %v after %.4v", processes[currentProcess].pid, quantElapsed)
+            quantElapsed = 0
 
             currentProcess += 1
             currentProcess %= len(processes)
@@ -363,45 +405,39 @@ main :: proc () {
 
             fmt.printfln("Starting process %v", processes[currentProcess].pid)
 
-            append(&events, Event{
-                type = .QuantEnd,
-                time = time + TIME_SCHEDULER_QUANT,
-                pid = process.pid
-            })
+            alreadyCreatedTempUpdate = false
 
-            processWantsToAccessDisk := rand.float32() < 0.7
-            if (process.work == .None && process.processingRemaining <= 0) && processWantsToAccessDisk {
-                readInsteadOfWrite := rand.float32() < 0.5
-                if readInsteadOfWrite {
-                    fmt.println("Process executes READ syscall")
+            if process.work == .Waiting {
+                append(&events, Event{
+                    type = .QuantEnd,
+                    time = time + 1,
+                })
+            }
+            else {
+                append(&events, Event{
+                    type = .Update,
+                    time = time + 0,
+                })
 
-                    process.work    = .Syscall
-                    process.syscall = .Read
-                    process.requestedAddress = genAddress()
-                    process.processingRemaining = TIME_SYSCALL_READ
+                append(&events, Event{
+                    type = .Update,
+                    time = time + TIME_SCHEDULER_QUANT,
+                })
 
-                    append(&events, Event{
-                        type = .Update,
-                        time = time + TIME_SYSCALL_READ,
-                        pid = process.pid
-                    })
-                }
-                else {
-                    fmt.println("Process prepares data for writing")
-
-                    process.work    = .Processing
-                    process.syscall = .Write
-                    process.requestedAddress = genAddress()
-                    process.processingRemaining = TIME_PROCESS_WRITE
-
-                    append(&events, Event{
-                        type = .Update,
-                        time = time + TIME_PROCESS_WRITE,
-                        pid = process.pid
-                    })
+                processWantsToAccessDisk := rand.float32() < 0.7
+                if (process.work == .None && process.processingRemaining <= 0) && processWantsToAccessDisk {
+                    process.work = .DelayBeforeWork
+                    process.processingRemaining = cast(f64)rand.uint64_range(15, 17)
                 }
             }
+        }
+
+        switch event.type {
+        case .Update:
+        case .QuantEnd:
         case .DriveDone:
+            fmt.println("Received an interrupt from the drive controller")
+
             isExecutingProcess = false
 
             append(&events, Event{
@@ -409,7 +445,11 @@ main :: proc () {
                 time = time + TIME_INTERRUPT,
             })
         case .InterruptHandled:
+            fmt.println("Handled the interrupt from the drive controller")
+
             isExecutingProcess = true
+
+            // TODO: unblock any depending process
 
             // TODO: schedule next request
         }
