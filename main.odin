@@ -1,7 +1,9 @@
 package main
 
 import "core:fmt"
+import "core:os"
 import "core:math/rand"
+import "core:slice"
 
 // NOTE: My group number is 2, therefore my task is
 // (2 % 4) + 1 = 2 + 1 = 3
@@ -234,35 +236,185 @@ make it not track the time taken on the interrupt, same for
 quant ending. At any other event we decrement by the elapsed
 time
 
-It's unclear whether there needs to be a distinction between
-the processing step and the syscall step, as both must be
-done sequentially, so it's effectively always an event with
-time (now + TIME_PROCESS_X + TIME_SYSCALL_X)
-
 */
 
 SyscallType :: enum { Read, Write } 
 
+WorkType :: enum { None, Processing, Syscall, Waiting }
+
 Process :: struct {
+    pid                 : int,
+
+    work                : WorkType,
     syscall             : SyscallType,
+    processingRemaining : f64,
     requestedAddress    : Address,
-    processingRemaining : f64
 }
 
 EventType :: enum {
+    Update,
     QuantEnd,
-    PerformProcessing,
-    PerformIO,
-    DriveInterrupt,
+    DriveDone,
+    InterruptHandled,
 }
 
 Event :: struct {
     type : EventType,
     time : f64,
+    pid  : int,
 }
 
 main :: proc () {
     time : f64 = 0
 
-    // processes : []Process
+    processes : []Process = {
+        { pid = 67 },
+        { pid = 420 },
+    }
+
+    events : [dynamic]Event
+
+    append(&events, Event{
+        type = .QuantEnd,
+        time = time + TIME_SCHEDULER_QUANT,
+    })
+
+    currentProcess := 0
+
+    isExecutingProcess := true
+
+    for true {
+        {
+            b : [1]u8
+            os.read(os.stdin, b[:])
+            if b == cast(u8)'q' {
+                fmt.println("Quitting")
+                break
+            }
+        }
+
+        if len(events) == 0 {
+            fmt.println("Events exhausted")
+            break
+        }
+
+        process := &processes[currentProcess]
+
+        slice.sort_by_key(events[:], proc (e : Event) -> f64 { return e.time })
+        eventNext := events[0]
+        ordered_remove(&events, 0)
+
+        timeDelta := eventNext.time - time
+        time = eventNext.time
+
+        if isExecutingProcess && process.processingRemaining > 0 {
+            process.processingRemaining -= timeDelta
+            if process.processingRemaining > 0 && process.processingRemaining <= 0.0001 { process.processingRemaining = 0 }
+
+            if process.processingRemaining > 0 {
+                append(&events, Event{
+                    type = .Update,
+                    time = time + process.processingRemaining,
+                    pid = process.pid
+                })
+            }
+            else if process.processingRemaining < 0 {
+                fmt.panicf("Processing is %v", process.processingRemaining)
+            }
+            else {
+                if process.syscall == .Read && process.work == .Syscall {
+                    process.work = .Waiting
+
+                    // TODO: add new request to queue
+                }
+
+                if process.syscall == .Read && process.work == .Processing {
+                    process.work = .None
+                }
+
+                if process.syscall == .Write && process.work == .Processing {
+                    process.work = .Syscall
+                    process.processingRemaining = TIME_SYSCALL_WRITE
+
+                    append(&events, Event{
+                        type = .Update,
+                        time = time + process.processingRemaining,
+                        pid = process.pid
+                    })
+                }
+
+                if process.syscall == .Write && process.work == .Syscall {
+                    process.work = .Waiting
+
+                    // TODO: add new request to queue
+                }
+            }
+        }
+
+        fmt.printfln("T: %v, %v", time, eventNext.type)
+        switch eventNext.type {
+        case .Update:
+        case .QuantEnd:
+            fmt.printfln("Pausing process %v", processes[currentProcess].pid)
+
+            currentProcess += 1
+            currentProcess %= len(processes)
+            process = &processes[currentProcess]
+
+            fmt.printfln("Starting process %v", processes[currentProcess].pid)
+
+            append(&events, Event{
+                type = .QuantEnd,
+                time = time + TIME_SCHEDULER_QUANT,
+                pid = process.pid
+            })
+
+            processWantsToAccessDisk := rand.float32() < 0.7
+            if (process.work == .None && process.processingRemaining <= 0) && processWantsToAccessDisk {
+                readInsteadOfWrite := rand.float32() < 0.5
+                if readInsteadOfWrite {
+                    fmt.println("Process executes READ syscall")
+
+                    process.work    = .Syscall
+                    process.syscall = .Read
+                    process.requestedAddress = genAddress()
+                    process.processingRemaining = TIME_SYSCALL_READ
+
+                    append(&events, Event{
+                        type = .Update,
+                        time = time + TIME_SYSCALL_READ,
+                        pid = process.pid
+                    })
+                }
+                else {
+                    fmt.println("Process prepares data for writing")
+
+                    process.work    = .Processing
+                    process.syscall = .Write
+                    process.requestedAddress = genAddress()
+                    process.processingRemaining = TIME_PROCESS_WRITE
+
+                    append(&events, Event{
+                        type = .Update,
+                        time = time + TIME_PROCESS_WRITE,
+                        pid = process.pid
+                    })
+                }
+            }
+        case .DriveDone:
+            isExecutingProcess = false
+
+            append(&events, Event{
+                type = .InterruptHandled,
+                time = time + TIME_INTERRUPT,
+            })
+        case .InterruptHandled:
+            isExecutingProcess = true
+
+            // TODO: schedule next request
+        }
+    }
+
+    fmt.println()
+    fmt.println("End")
 }
