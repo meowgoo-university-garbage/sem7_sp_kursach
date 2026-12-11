@@ -9,7 +9,7 @@ import "core:math"
 // NOTE: My group number is 2, therefore my task is
 // (2 % 4) + 1 = 2 + 1 = 3
 //
-// 3: LRU with 2 segments, FIFO, LOOK, FLOOK
+// 3: LRU with 2 segments, FIFO, LOOK, NLOOK
 
 COUNT_SECTOR            :: 500
 COUNT_TRACK             :: 10000
@@ -133,11 +133,6 @@ Event :: struct {
     time : f64,
 }
 
-Request :: struct {
-    addresss : Address
-    pid      : int,
-}
-
 main :: proc () {
     time : f64 = 0
 
@@ -147,12 +142,22 @@ main :: proc () {
     }
 
     events : [dynamic]Event
-    requests : [dynamic]Request
+
+    scheduler_backing := SchedulerFIFO{
+        type = .FIFO,
+    }
+    scheduler := cast(^Scheduler)&scheduler_backing
+
+    cache := cache_make(10, 2)
+    defer cache_delete(&cache)
 
     append(&events, Event{
         type = .QuantEnd,
         time = 0,
     })
+
+    activeRequest : Request
+    receivedData : Sector
 
     currentProcess := 0
 
@@ -162,7 +167,10 @@ main :: proc () {
 
     quantElapsed : f64 = 9999
 
+    enteredSyscall := false
+
     for true {
+        enteredSyscall = false
         process := &processes[currentProcess]
 
         if len(events) == 0 {
@@ -209,34 +217,59 @@ main :: proc () {
                 fmt.panicf("Processing is %v, missing an update somewhere", process.processingRemaining)
             }
             else {
-                if process.syscall == .Read && process.work == .Syscall {
-                    process.work = .Waiting
-                    append(&events, Event{
-                        type = .QuantEnd,
-                        time = time + 0,
-                    })
-
-                    append(&requests, Request{
-                        address = process.requestedAddress,
-                        pid = process.pid,
-                    })
-                }
-
                 if process.syscall == .Read && process.work == .Processing {
                     process.work = .None
 
                     fmt.println("Process %v finished analyzing data")
                 }
 
+                if process.syscall == .Read && process.work == .Syscall {
+                    enteredSyscall = true
+
+                    data, ok := cache_tryRetrieve(&cache, process.requestedAddress)
+                    if ok {
+                        fmt.printfln("Data found in cache!")
+
+                        process.work = .Processing
+                        process.receivedData = data.sector
+                        process.processingRemaining = TIME_PROCESS_READ
+                        append(&events, Event{
+                            type = .Update,
+                            time = time + 0,
+                        })
+                    }
+                    else {
+                        fmt.printfln("Added request to the scheduler")
+
+                        process.work = .Waiting
+
+                        append(&events, Event{
+                            type = .QuantEnd,
+                            time = time + 0,
+                        })
+
+                        sch_enqueue(scheduler, Request{
+                            address = process.requestedAddress,
+                            syscall = .Read,
+                            pid = process.pid,
+                        })
+                    }
+                }
+
                 if process.syscall == .Write && process.work == .Syscall {
+                    enteredSyscall = true
+
+                    fmt.printfln("Added request to the scheduler")
+
                     process.work = .Waiting
                     append(&events, Event{
                         type = .QuantEnd,
                         time = time + 0,
                     })
 
-                    append(&requests, Request{
+                    sch_enqueue(scheduler, Request{
                         address = process.requestedAddress,
+                        syscall = .Write,
                         pid = process.pid,
                     })
                 }
@@ -277,6 +310,15 @@ main :: proc () {
                         time = time + process.processingRemaining,
                     })
                 }
+            }
+        }
+
+        if enteredSyscall && activeRequest.address == ADDRESS_NULL {
+            activeRequest, ok := sch_next(scheduler)
+            if !ok { activeRequest = {} }
+
+            if ok {
+                // TODO: add events
             }
         }
 
@@ -334,9 +376,27 @@ main :: proc () {
 
             isExecutingProcess = true
 
-            // TODO: unblock any depending process
+            for &process in processes {
+                (process.work == .Waiting) or_continue
+                (process.requestedAddress == activeRequest.address) or_continue
+                (process.syscall == activeRequest.syscall) or_continue
 
-            // TODO: schedule next request
+                switch process.syscall {
+                case .Read:
+                    process.work = .Processing
+                    process.receivedData = receivedData
+                    process.processingRemaining = TIME_PROCESS_READ
+                    append(&events, Event{
+                        type = .Update,
+                        time = time + 0,
+                    })
+                case .Write:
+                    process.work = .None
+                }
+            }
+
+            activeRequest, ok := sch_next(scheduler)
+            if !ok { activeRequest = {} }
         }
     }
 
