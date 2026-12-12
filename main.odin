@@ -164,6 +164,16 @@ main :: proc () {
     processes : []Process = {
         { pid = 67 },
         { pid = 420 },
+        
+        // { pid = 1 },
+        // { pid = 2 },
+        // { pid = 3 },
+        // { pid = 4 },
+        // { pid = 5 },
+        // { pid = 6 },
+        // { pid = 7 },
+        // { pid = 8 },
+        // { pid = 9 },
     }
 
     events : [dynamic]Event
@@ -222,7 +232,7 @@ main :: proc () {
         timeDelta := event.time - time
         time = event.time
 
-        if (timeDelta > 0 || event.type == .OpportunityToAddWork) && !skipping && !manualOrder {
+        if (timeDelta > 0 || event.type == .OpportunityToAddWork) && !skipping {
 
             for _ in 0 ..< 1 {
                 b : [1024]u8
@@ -235,7 +245,7 @@ main :: proc () {
                 command := scanner.token_text(&s)
 
                 if command == "q" {
-                    fmt.println("Quitting")
+                    fmt.println("CONTROL: Quitting")
                     break mainLoop
                 }
                 else if command == "s" {
@@ -243,7 +253,7 @@ main :: proc () {
                     ntime := strconv.parse_f64(scanner.token_text(&s)) or_break
                     ntime -= timeDelta
 
-                    fmt.printfln("SKIPPING %v", ntime)
+                    fmt.printfln("CONTROL: Skipping %v", ntime)
 
                     skipping = true
                     append(&events, Event{
@@ -253,7 +263,7 @@ main :: proc () {
                 }
                 else if command == "w" { 
                     if event.type != .OpportunityToAddWork {
-                        fmt.printfln("Can't order work")
+                        fmt.printfln("CONTROL: Can't order work")
                         break
                     }
 
@@ -273,14 +283,14 @@ main :: proc () {
 
                     if process.work == .None {
                         process.work = .DelayBeforeWork
-                        process.processingRemaining = cast(f64)rand.uint64_range(15, 17)
+                        process.processingRemaining = cast(f64)rand.uint64_range(1, TIME_SCHEDULER_QUANT)
                     }
 
                     continue mainLoop
                 }
                 else if command == "r" {
                     if event.type != .OpportunityToAddWork {
-                        fmt.printfln("Can't order work")
+                        fmt.printfln("CONTROL: Can't order work")
                         break
                     }
 
@@ -296,7 +306,7 @@ main :: proc () {
 
                     if process.work == .None {
                         process.work = .DelayBeforeWork
-                        process.processingRemaining = cast(f64)rand.uint64_range(15, 17)
+                        process.processingRemaining = cast(f64)rand.uint64_range(1, TIME_SCHEDULER_QUANT)
                     }
 
                     continue mainLoop
@@ -304,8 +314,8 @@ main :: proc () {
             }
         }
 
-        if timeDelta > 0 || time == 0 {
-            fmt.printfln("T: %.2f, %v", time, event.type)
+        if timeDelta > 0 || (time == 0 && event.type == .QuantEnd) {
+            fmt.printfln("T: %.2f, P: %v, %v", time, process.pid, event.type)
         }
 
         ordered_remove(&events, 0)
@@ -332,7 +342,7 @@ main :: proc () {
                 if process.syscall == .Read && process.work == .Processing {
                     process.work = .None
 
-                    fmt.printfln("Process %v finished analyzing data (%v)", process.pid, process.receivedData)
+                    fmt.printfln("    Process %v finished analyzing data (%v)", process.pid, process.receivedData)
                 }
 
                 if process.syscall == .Read && process.work == .Syscall {
@@ -340,7 +350,7 @@ main :: proc () {
 
                     data, ok := cache_tryRetrieve(&cache, process.requestedAddress)
                     if ok {
-                        fmt.printfln("Data found in cache!")
+                        fmt.printfln("    KERNEL: Data found in cache!")
 
                         process.work = .Processing
                         process.receivedData = data.sector
@@ -351,7 +361,7 @@ main :: proc () {
                         })
                     }
                     else {
-                        fmt.printfln("Added request to the scheduler")
+                        fmt.printfln("    KERNEL: Added request to the scheduler")
 
                         process.work = .Waiting
 
@@ -371,27 +381,38 @@ main :: proc () {
                 if process.syscall == .Write && process.work == .Syscall {
                     enteredSyscall = true
 
-                    fmt.printfln("Added request to the scheduler")
+                    data, ok := cache_tryRetrieve(&cache, process.requestedAddress)
+                    if ok && data.sector == receivedData {
+                        fmt.printfln("    KERNEL: Process is writing the same value that's already written, skip")
 
-                    process.work = .Waiting
-                    append(&events, Event{
-                        type = .QuantEnd,
-                        time = time + 0,
-                    })
+                        process.work = .None
+                    }
+                    else {
+                        fmt.printfln("    KERNEL: Added request to the scheduler")
 
-                    sch_enqueue(scheduler, Request{
-                        address = process.requestedAddress,
-                        syscall = .Write,
-                        pid = process.pid,
-                        data = process.receivedData
-                    })
+                        cache_evict(&cache, activeRequest.address)
+                        cache_add(&cache, Cache_Buffer{ address = process.requestedAddress, sector = process.receivedData })
+
+                        process.work = .Waiting
+                        append(&events, Event{
+                            type = .QuantEnd,
+                            time = time + 0,
+                        })
+
+                        sch_enqueue(scheduler, Request{
+                            address = process.requestedAddress,
+                            syscall = .Write,
+                            pid = process.pid,
+                            data = process.receivedData
+                        })
+                    }
                 }
 
                 if process.syscall == .Write && process.work == .Processing {
                     process.work = .Syscall
                     process.processingRemaining = TIME_SYSCALL_WRITE
 
-                    fmt.printfln("Process %v executes WRITE syscall", process.pid)
+                    fmt.printfln("    Process %v executes WRITE syscall, trying to write %v", process.pid, process.receivedData)
 
                     append(&events, Event{
                         type = .Update,
@@ -402,7 +423,7 @@ main :: proc () {
                 if process.work == .DelayBeforeWork {
                     readInsteadOfWrite := (!manualOrder && rand.float32() < 0.5) || (manualOrder && manualOrder_syscall == .Read)
                     if readInsteadOfWrite {
-                        fmt.printfln("Process %v executes READ syscall", process.pid)
+                        fmt.printfln("    Process %v executes READ syscall", process.pid)
 
                         process.work    = .Syscall
                         process.syscall = .Read
@@ -416,7 +437,7 @@ main :: proc () {
                         }
                     }
                     else {
-                        fmt.printfln("Process %v prepares data for writing", process.pid)
+                        fmt.printfln("    Process %v prepares data for writing", process.pid)
 
                         process.work    = .Processing
                         process.syscall = .Write
@@ -428,7 +449,7 @@ main :: proc () {
                         }
                         else {
                             process.requestedAddress = genAddress()
-                            process.receivedData = {}
+                            process.receivedData = Sector{ { cast(u8)rand.uint64_range(0, 256) } }
                         }
                     }
 
@@ -451,8 +472,8 @@ main :: proc () {
                 dp := cast(DrivePosition)activeRequest.address
                 timeToMove := drive_moveToTrack(drive, cast(int)dp.track)
 
-                fmt.printfln("Ordering drive controller to get stuff")
-                fmt.printfln("Moving track will take %.2f", timeToMove)
+                fmt.printfln("    KERNEL: Ordering drive controller to get stuff")
+                fmt.printfln("        Moving track will take %.2f", timeToMove)
 
                 append(&events, Event{
                     type = .TrackDone,
@@ -463,7 +484,7 @@ main :: proc () {
 
         if quantElapsed >= (TIME_SCHEDULER_QUANT - 0.0001) || (event.type == .QuantEnd && (process.work == .Waiting || process.blocked)) {
             if quantElapsed < 100 {
-                fmt.printfln("Pausing process %v after %.2f", processes[currentProcess].pid, quantElapsed)
+                fmt.printfln("    KERNEL: Pausing process %v after %.2f", processes[currentProcess].pid, quantElapsed)
             }
 
             quantElapsed = 0
@@ -474,12 +495,12 @@ main :: proc () {
 
             if process.work != .Waiting { process.blocked = false }
 
-            fmt.printfln("Starting process %v", processes[currentProcess].pid)
+            fmt.printfln("    KERNEL: Starting process %v", processes[currentProcess].pid)
 
             alreadyCreatedTempUpdate = false
 
             if (process.work == .None || process.work == .DelayBeforeWork) {
-                fmt.printfln("(can order work)")
+                fmt.printfln("(can order work for %v)", process.pid)
 
                 append(&events, Event{
                     type = .OpportunityToAddWork,
@@ -507,7 +528,7 @@ main :: proc () {
                 processWantsToAccessDisk := (rand.float32() < 0.7) && !DISABLE_RANDOM_ORDERS
                 if (process.work == .None && process.processingRemaining <= 0) && processWantsToAccessDisk {
                     process.work = .DelayBeforeWork
-                    process.processingRemaining = cast(f64)rand.uint64_range(15, 17)
+                    process.processingRemaining = cast(f64)rand.uint64_range(1, TIME_SCHEDULER_QUANT)
                 }
             }
         }
@@ -528,14 +549,14 @@ main :: proc () {
 
             timeToRotate := time_target - time_rel
 
-            fmt.printfln("Reached target track. Need to move from sector %v to %v. This will take %.2f", cast(int)math.ceil(time_rel / TIME_ROTATION_SECTOR), dp.sector, timeToRotate)
+            fmt.printfln("    DRIVE: Reached target track. Need to move from sector %v to %v. This will take %.2f", cast(int)math.ceil(time_rel / TIME_ROTATION_SECTOR), dp.sector, timeToRotate)
 
             append(&events, Event{
                 type = .DriveDone,
                 time = time + timeToRotate,
             })
         case .DriveDone:
-            fmt.println("Received an interrupt from the drive controller")
+            fmt.println("    KERNEL: Received an interrupt from the drive controller")
 
             isExecutingProcess = false
             alreadyCreatedTempUpdate = false
@@ -545,7 +566,7 @@ main :: proc () {
                 time = time + TIME_INTERRUPT,
             })
         case .InterruptHandled:
-            fmt.println("Handled the interrupt from the drive controller")
+            fmt.println("    KERNEL: Handled the interrupt from the drive controller")
 
             switch activeRequest.syscall {
             case .Read:
@@ -553,8 +574,6 @@ main :: proc () {
                 cache_add(&cache, Cache_Buffer{ address = activeRequest.address, sector = receivedData })
             case .Write:
                 receivedData = activeRequest.data
-                cache_evict(&cache, activeRequest.address)
-                cache_add(&cache, Cache_Buffer{ address = activeRequest.address, sector = receivedData })
             }
 
             for &process in processes {
@@ -572,7 +591,7 @@ main :: proc () {
                     process.work = .None
                     process.processingRemaining = 0
 
-                    fmt.printfln("Process %v finished writing", process.pid)
+                    fmt.printfln("    Process %v finished writing", process.pid)
                 }
 
                 append(&events, Event{
@@ -596,8 +615,8 @@ main :: proc () {
                 dp := cast(DrivePosition)activeRequest.address
                 timeToMove := drive_moveToTrack(drive, cast(int)dp.track)
 
-                fmt.printfln("Ordering drive controller to get stuff")
-                fmt.printfln("Moving track will take %.2f", timeToMove)
+                fmt.printfln("    KERNEL: Ordering drive controller to get stuff")
+                fmt.printfln("        Moving track will take %.2f", timeToMove)
 
                 append(&events, Event{
                     type = .TrackDone,
