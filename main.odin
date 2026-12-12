@@ -69,7 +69,7 @@ Drive :: struct {
     headPos : int,
 }
 
-makeDrive :: proc (trackCount : int) -> Drive {
+drive_make :: proc (trackCount : int) -> Drive {
     drive := Drive{
         tracks  = make([]Track, trackCount),
         headPos = 0
@@ -78,8 +78,16 @@ makeDrive :: proc (trackCount : int) -> Drive {
     return drive
 }
 
-deleteDrive :: proc (drive : Drive) {
+drive_delete :: proc (drive : Drive) {
     delete(drive.tracks)
+}
+
+drive_moveToTrack :: proc (drive : Drive, nextTrack : int) -> f64 {
+    diff_direct := cast(f64)math.abs(nextTrack - drive.headPos) * TIME_SWITCH_TRACK
+    diff_lo     := cast(f64)(nextTrack)                         * TIME_SWITCH_TRACK + TIME_RESET_TRACK
+    diff_hi     := cast(f64)(len(drive.tracks) - 1 - nextTrack) * TIME_SWITCH_TRACK + TIME_RESET_TRACK
+
+    return math.min(diff_direct, diff_lo, diff_hi)
 }
 
 /*
@@ -124,6 +132,7 @@ Process :: struct {
 EventType :: enum {
     Update,
     QuantEnd,
+    TrackDone,
     DriveDone,
     InterruptHandled,
 }
@@ -147,6 +156,8 @@ main :: proc () {
         type = .FIFO,
     }
     scheduler := cast(^Scheduler)&scheduler_backing
+
+    drive := drive_make(COUNT_TRACK)
 
     cache := cache_make(10, 2)
     defer cache_delete(&cache)
@@ -314,16 +325,29 @@ main :: proc () {
         }
 
         if enteredSyscall && activeRequest.address == ADDRESS_NULL {
+
             activeRequest, ok := sch_next(scheduler)
             if !ok { activeRequest = {} }
 
             if ok {
-                // TODO: add events
+                dp := cast(DrivePosition)activeRequest.address
+                timeToMove := drive_moveToTrack(drive, cast(int)dp.track)
+
+                fmt.printfln("Ordering drive controller to get stuff")
+                fmt.printfln("Moving track will take %.4v", timeToMove)
+
+                append(&events, Event{
+                    type = .TrackDone,
+                    time = time + timeToMove,
+                })
             }
         }
 
         if quantElapsed >= TIME_SCHEDULER_QUANT || (event.type == .QuantEnd && process.work == .Waiting) {
-            fmt.printfln("Pausing process %v after %.4v", processes[currentProcess].pid, quantElapsed)
+            if quantElapsed < 100 {
+                fmt.printfln("Pausing process %v after %.4v", processes[currentProcess].pid, quantElapsed)
+            }
+
             quantElapsed = 0
 
             currentProcess += 1
@@ -362,6 +386,7 @@ main :: proc () {
         switch event.type {
         case .Update:
         case .QuantEnd:
+        case .TrackDone:
         case .DriveDone:
             fmt.println("Received an interrupt from the drive controller")
 
