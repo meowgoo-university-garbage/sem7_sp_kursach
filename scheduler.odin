@@ -32,12 +32,40 @@ SchedulerLOOK :: struct {
     repeats_max : int,
 
     trackCount : int,
-    // TODO
 }
 
 SchedulerNLOOK :: struct {
     using base : Scheduler,
-    // TODO
+    queues : [dynamic][dynamic]Request,
+    lastTrack : int,
+    directionDecreasing : bool,
+    repeats_already : int,
+    repeats_max : int,
+
+    trackCount : int,
+    maxQueueLen : int,
+}
+
+sch_enqueue_nlook :: proc (sch : ^SchedulerNLOOK, req : Request) {
+    if len(sch.queues) == 0 || len(sch.queues[len(sch.queues) - 1]) >= sch.maxQueueLen {
+        append(&sch.queues, {})
+    }
+
+    append(&sch.queues[len(sch.queues) - 1], req)
+}
+
+sch_next_nlook :: proc (sch : ^SchedulerNLOOK) -> (req : Request, ok : bool) {
+    for len(sch.queues) > 0 {
+        if len(sch.queues[0]) == 0 {
+            ordered_remove(&sch.queues, 0)
+        }
+        else {
+            break
+        }
+    }
+
+    (len(sch.queues) > 0) or_return
+    return sch_next_look_internal(&sch.queues[0], sch.repeats_max, &sch.repeats_already, &sch.lastTrack, &sch.directionDecreasing, sch.trackCount)
 }
 
 sch_enqueue_look :: proc (sch : ^SchedulerLOOK, req : Request) {
@@ -113,17 +141,17 @@ sch_next_fifo :: proc (sch : ^SchedulerFIFO) -> (req : Request, ok : bool) {
 
 sch_enqueue :: proc (sch : ^Scheduler, req : Request) {
     switch sch.type {
-    case .FIFO: sch_enqueue_fifo(cast(^SchedulerFIFO)sch, req)
-    case .LOOK: sch_enqueue_look(cast(^SchedulerLOOK)sch, req)
-    case .NLOOK:
+    case .FIFO:  sch_enqueue_fifo (cast(^SchedulerFIFO) sch, req)
+    case .LOOK:  sch_enqueue_look (cast(^SchedulerLOOK) sch, req)
+    case .NLOOK: sch_enqueue_nlook(cast(^SchedulerNLOOK)sch, req)
     }
 }
 
 sch_next :: proc (sch : ^Scheduler) -> (Request, bool) {
     switch sch.type {
-    case .FIFO: return sch_next_fifo(cast(^SchedulerFIFO)sch)
-    case .LOOK: return sch_next_look(cast(^SchedulerLOOK)sch)
-    case .NLOOK:
+    case .FIFO:  return sch_next_fifo (cast(^SchedulerFIFO) sch)
+    case .LOOK:  return sch_next_look (cast(^SchedulerLOOK) sch)
+    case .NLOOK: return sch_next_nlook(cast(^SchedulerNLOOK)sch)
     }
 
     panic("bad")

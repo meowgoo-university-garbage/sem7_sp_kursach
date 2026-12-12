@@ -35,43 +35,73 @@ example_cache :: proc () {
     cache_print(cache)
 }
 
+example_enqueue :: proc (sch : ^Scheduler, track : u32) {
+    dp := DrivePosition{ track = track }
+    sch_enqueue(sch, Request{ address = Address(dp) })
+}
+
+example_next :: proc (sch : ^Scheduler) -> (track : u32, ok : bool) {
+    req := sch_next(sch) or_return
+    track, ok = (cast(DrivePosition)req.address).track, true
+    return
+}
+
 example_sch_look :: proc () {
-    sch_backing := SchedulerLOOK{
+    sch := SchedulerLOOK{
         type = .LOOK,
         repeats_max = 99999,
         trackCount = 100,
     }
 
-    sch := cast(^Scheduler)&sch_backing
 
-    enqueue :: proc (sch : ^Scheduler, track : u32) {
-        dp := DrivePosition{ track = track }
-        sch_enqueue(sch, Request{ address = Address(dp) })
+    example_enqueue(&sch, 2)
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 4)
+    example_enqueue(&sch, 1)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+
+    example_enqueue(&sch, 2)
+    example_enqueue(&sch, 7)
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 9)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+}
+
+
+example_sch_nlook :: proc () {
+    sch := SchedulerNLOOK{
+        type = .NLOOK,
+        repeats_max = 99999,
+        trackCount = 100,
+        maxQueueLen = 3,
     }
 
-    next :: proc (sch : ^Scheduler) -> (track : u32, ok : bool) {
-        req := sch_next(sch) or_return
-        track, ok = (cast(DrivePosition)req.address).track, true
-        return
-    }
 
-    enqueue(sch, 2)
-    enqueue(sch, 3)
-    enqueue(sch, 4)
-    enqueue(sch, 1)
+    example_enqueue(&sch, 2)
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 4)
+    example_enqueue(&sch, 1)
+    example_enqueue(&sch, 7)
 
-    fmt.println(next(sch))
-    fmt.println(next(sch))
-    fmt.println(next(sch))
-    fmt.println(next(sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
 
-    enqueue(sch, 2)
-    enqueue(sch, 7)
-    enqueue(sch, 3)
-    enqueue(sch, 9)
+    example_enqueue(&sch, 2)
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 9)
 
-    fmt.println(next(sch))
-    fmt.println(next(sch))
-    fmt.println(next(sch))
-    fmt.println(next(sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
 }

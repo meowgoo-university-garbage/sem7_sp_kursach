@@ -666,5 +666,5 @@ main :: proc () {
     // fmt.printfln("FIFO: %v, LOOK: %v", a, b)
 
 
-    example_sch_look()
+    example_sch_nlook()
 }
