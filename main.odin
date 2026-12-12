@@ -159,7 +159,7 @@ Event :: struct {
     time : f64,
 }
 
-simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64, reqs_sum : f64, reqs_num : int) {
+simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64, reqs_sum : f64, reqs_num : int, reqs_succ : int) {
     time : f64 = 0
 
     processes : []Process = {
@@ -610,6 +610,7 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64, re
                 }
 
                 reqs_sum += (time - process.timeSentRequest)
+                reqs_succ += 1
 
                 process.blocked = true
                 switch process.syscall {
@@ -681,13 +682,14 @@ main :: proc () {
         maxQueueLen = 20,
     }
 
-    // a_track, a_waitSum, a_waitNum := simulate(&sch_fifo)
-    // b_track, b_waitSum, b_waitNum := simulate(&sch_look)
-    // c_track, c_waitSum, c_waitNum := simulate(&sch_nlook)
-    //
-    // fmt.printfln("Track times: FIFO: %.2f, LOOK: %.2f, NLOOK: %.2f", a_track, b_track, c_track)
-    // fmt.printfln("Wait times: FIFO: %.2f, LOOK: %.2f, NLOOK: %.2f", a_waitSum / cast(f64)a_waitNum, b_waitSum / cast(f64)b_waitNum, c_waitSum / cast(f64)c_waitNum)
-    // fmt.printfln("Reqs: FIFO: %v, LOOK: %v, NLOOK: %v", a_waitNum, b_waitNum, c_waitNum)
+    a_track, a_waitSum, a_waitNum, as := simulate(&sch_fifo)
+    b_track, b_waitSum, b_waitNum, bs := simulate(&sch_look)
+    c_track, c_waitSum, c_waitNum, cs := simulate(&sch_nlook)
+
+    fmt.printfln("Track times: FIFO: %.2f, LOOK: %.2f, NLOOK: %.2f", a_track, b_track, c_track)
+    fmt.printfln("Wait times: FIFO: %.2f, LOOK: %.2f, NLOOK: %.2f", a_waitSum / cast(f64)a_waitNum, b_waitSum / cast(f64)b_waitNum, c_waitSum / cast(f64)c_waitNum)
+    fmt.printfln("Reqs: FIFO: %v, LOOK: %v, NLOOK: %v", a_waitNum, b_waitNum, c_waitNum)
+    fmt.printfln("Succ: FIFO: %v, LOOK: %v, NLOOK: %v", as, bs, cs)
 
 
     example_cache()
