@@ -25,6 +25,13 @@ SchedulerFIFO :: struct {
 
 SchedulerLOOK :: struct {
     using base : Scheduler,
+    queue : [dynamic]Request,
+    lastTrack : int,
+    directionDecreasing : bool,
+    repeats_already : int,
+    repeats_max : int,
+
+    trackCount : int,
     // TODO
 }
 
@@ -32,6 +39,58 @@ SchedulerNLOOK :: struct {
     using base : Scheduler,
     // TODO
 }
+
+sch_enqueue_look :: proc (sch : ^SchedulerLOOK, req : Request) {
+    append(&sch.queue, req)
+}
+
+sch_next_look :: proc (sch : ^SchedulerLOOK) -> (req : Request, ok : bool) {
+    (len(sch.queue) > 0) or_return
+
+    bestDist : f64 = 999999999
+    best := 0
+    foundAny := false
+
+    isThereAtLeastOneRequestWithDifferentTrack := false
+
+    for r in sch.queue {
+        dp := cast(DrivePosition)r.address
+        track := cast(int)dp.track
+
+        if track != sch.lastTrack {
+            isThereAtLeastOneRequestWithDifferentTrack = true
+            break
+        }
+    }
+
+    for r, i in sch.queue {
+        dp := cast(DrivePosition)r.address
+        track := cast(int)dp.track
+
+        if sch.directionDecreasing  && !(track <= sch.lastTrack) { continue }
+        if !sch.directionDecreasing && !(track >= sch.lastTrack) { continue }
+
+        if track == sch.lastTrack && sch.repeats_already >= sch.repeats_max && isThereAtLeastOneRequestWithDifferentTrack { continue }
+
+        dist := drive_moveToTrack(sch.lastTrack, track, sch.trackCount)
+        if dist < bestDist {
+            bestDist = dist
+            best = i
+            foundAny = true
+        }
+    }
+
+    if !foundAny {
+        sch.directionDecreasing = !sch.directionDecreasing
+        return sch_next_look(sch)
+    }
+
+    req, ok = sch.queue[best], true
+    ordered_remove(&sch.queue, best)
+    sch.lastTrack = int(DrivePosition(req.address).track)
+    return
+}
+
 
 sch_enqueue_fifo :: proc (sch : ^SchedulerFIFO, req : Request) {
     append(&sch.queue, req)
@@ -47,7 +106,7 @@ sch_next_fifo :: proc (sch : ^SchedulerFIFO) -> (req : Request, ok : bool) {
 sch_enqueue :: proc (sch : ^Scheduler, req : Request) {
     switch sch.type {
     case .FIFO: sch_enqueue_fifo(cast(^SchedulerFIFO)sch, req)
-    case .LOOK:
+    case .LOOK: sch_enqueue_look(cast(^SchedulerLOOK)sch, req)
     case .NLOOK:
     }
 }
@@ -55,7 +114,7 @@ sch_enqueue :: proc (sch : ^Scheduler, req : Request) {
 sch_next :: proc (sch : ^Scheduler) -> (Request, bool) {
     switch sch.type {
     case .FIFO: return sch_next_fifo(cast(^SchedulerFIFO)sch)
-    case .LOOK:
+    case .LOOK: return sch_next_look(cast(^SchedulerLOOK)sch)
     case .NLOOK:
     }
 

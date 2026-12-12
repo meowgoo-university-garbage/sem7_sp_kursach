@@ -83,10 +83,10 @@ drive_delete :: proc (drive : Drive) {
     delete(drive.tracks)
 }
 
-drive_moveToTrack :: proc (drive : Drive, nextTrack : int) -> f64 {
-    diff_direct := cast(f64)math.abs(nextTrack - drive.headPos) * TIME_SWITCH_TRACK
-    diff_lo     := cast(f64)(nextTrack)                         * TIME_SWITCH_TRACK + TIME_RESET_TRACK
-    diff_hi     := cast(f64)(len(drive.tracks) - 1 - nextTrack) * TIME_SWITCH_TRACK + TIME_RESET_TRACK
+drive_moveToTrack :: proc (headPos : int, nextTrack : int, tracks : int) -> f64 {
+    diff_direct := cast(f64)math.abs(nextTrack - headPos) * TIME_SWITCH_TRACK
+    diff_lo     := cast(f64)(nextTrack)                   * TIME_SWITCH_TRACK + TIME_RESET_TRACK
+    diff_hi     := cast(f64)(tracks - 1 - nextTrack)      * TIME_SWITCH_TRACK + TIME_RESET_TRACK
 
     result := math.min(diff_direct, diff_lo, diff_hi)
 
@@ -158,7 +158,7 @@ Event :: struct {
     time : f64,
 }
 
-main :: proc () {
+simulate :: proc () {
     time : f64 = 0
 
     processes : []Process = {
@@ -470,7 +470,7 @@ main :: proc () {
 
             if ok {
                 dp := cast(DrivePosition)activeRequest.address
-                timeToMove := drive_moveToTrack(drive, cast(int)dp.track)
+                timeToMove := drive_moveToTrack(drive.headPos, cast(int)dp.track, len(drive.tracks))
 
                 fmt.printfln("    KERNEL: Ordering drive controller to get stuff")
                 fmt.printfln("        Moving track will take %.2f", timeToMove)
@@ -613,7 +613,7 @@ main :: proc () {
 
             if ok {
                 dp := cast(DrivePosition)activeRequest.address
-                timeToMove := drive_moveToTrack(drive, cast(int)dp.track)
+                timeToMove := drive_moveToTrack(drive.headPos, cast(int)dp.track, len(drive.tracks))
 
                 fmt.printfln("    KERNEL: Ordering drive controller to get stuff")
                 fmt.printfln("        Moving track will take %.2f", timeToMove)
@@ -628,4 +628,10 @@ main :: proc () {
 
     fmt.println()
     fmt.println("End")
+}
+
+main :: proc () {
+    // simulate()
+
+    example_sch_look()
 }

@@ -34,3 +34,44 @@ example_cache :: proc () {
     data, ok = cache_tryRetrieve(&cache, 5)
     cache_print(cache)
 }
+
+example_sch_look :: proc () {
+    sch_backing := SchedulerLOOK{
+        type = .LOOK,
+        repeats_max = 99999,
+        trackCount = 100,
+    }
+
+    sch := cast(^Scheduler)&sch_backing
+
+    enqueue :: proc (sch : ^Scheduler, track : u32) {
+        dp := DrivePosition{ track = track }
+        sch_enqueue(sch, Request{ address = Address(dp) })
+    }
+
+    next :: proc (sch : ^Scheduler) -> (track : u32, ok : bool) {
+        req := sch_next(sch) or_return
+        track, ok = (cast(DrivePosition)req.address).track, true
+        return
+    }
+
+    enqueue(sch, 2)
+    enqueue(sch, 3)
+    enqueue(sch, 4)
+    enqueue(sch, 1)
+
+    fmt.println(next(sch))
+    fmt.println(next(sch))
+    fmt.println(next(sch))
+    fmt.println(next(sch))
+
+    enqueue(sch, 2)
+    enqueue(sch, 7)
+    enqueue(sch, 3)
+    enqueue(sch, 9)
+
+    fmt.println(next(sch))
+    fmt.println(next(sch))
+    fmt.println(next(sch))
+    fmt.println(next(sch))
+}
