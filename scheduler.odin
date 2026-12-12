@@ -10,6 +10,7 @@ Request :: struct {
     address  : Address,
     syscall  : SyscallType,
     pid      : int,
+    data     : Sector,
 }
 
 SchedulerType :: enum { FIFO, LOOK, NLOOK }

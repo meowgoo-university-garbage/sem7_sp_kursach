@@ -47,6 +47,22 @@ cache_add :: proc (cache : ^CacheLRU, buffer : Cache_Buffer) {
     }
 }
 
+cache_evict :: proc (cache : ^CacheLRU, address : Address) {
+    for i := 0; i < len(cache.lhs); i += 1 {
+        if cache.lhs[i].address == address {
+            ordered_remove(&cache.lhs, i)
+            i -= 1
+        }
+    }
+
+    for i := 0; i < len(cache.rhs); i += 1 {
+        if cache.rhs[i].address == address {
+            ordered_remove(&cache.rhs, i)
+            i -= 1
+        }
+    }
+}
+
 cache_tryRetrieve :: proc (cache : ^CacheLRU, address : Address) -> (buffer : Cache_Buffer, ok : bool = false) {
     if address == ADDRESS_NULL { return }
 
