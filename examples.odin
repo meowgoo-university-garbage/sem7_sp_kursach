@@ -46,6 +46,34 @@ example_next :: proc (sch : ^Scheduler) -> (track : u32, ok : bool) {
     return
 }
 
+example_sch_fifo :: proc () {
+    sch := SchedulerFIFO{
+        type = .FIFO,
+    }
+
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 1)
+    example_enqueue(&sch, 4)
+
+    fmt.println(example_next(&sch))
+
+    example_enqueue(&sch, 1)
+    example_enqueue(&sch, 5)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+
+    example_enqueue(&sch, 9)
+    example_enqueue(&sch, 2)
+    example_enqueue(&sch, 6)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+}
+
 example_sch_look :: proc () {
     sch := SchedulerLOOK{
         type = .LOOK,
@@ -74,6 +102,39 @@ example_sch_look :: proc () {
     fmt.println(example_next(&sch))
     fmt.println(example_next(&sch))
 }
+
+example_sch_look_repeat :: proc () {
+    sch := SchedulerLOOK{
+        type = .LOOK,
+        repeats_max = 1,
+        trackCount = 100,
+    }
+
+
+    example_enqueue(&sch, 2)
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 1)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+
+    example_enqueue(&sch, 3)
+    example_enqueue(&sch, 7)
+    example_enqueue(&sch, 5)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+
+    example_enqueue(&sch, 6)
+
+    fmt.println(example_next(&sch))
+    fmt.println(example_next(&sch))
+}
+
+
 
 
 example_sch_nlook :: proc () {

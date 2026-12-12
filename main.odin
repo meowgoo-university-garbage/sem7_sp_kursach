@@ -17,7 +17,7 @@ COUNT_SECTOR            :: 500
 COUNT_TRACK             :: 10000
 COUNT_BUFFER            :: 10
 
-TIME_SWITCH_TRACK       :: 0.5 * 100
+TIME_SWITCH_TRACK       :: 0.5 * 100 // NOTE: microseconds
 TIME_RESET_TRACK        :: 10  * 100
 
 DRIVE_RPM               :: 7500
@@ -141,6 +141,7 @@ Process :: struct {
     processingRemaining : f64,
     requestedAddress    : Address,
     receivedData        : Sector,
+    timeSentRequest     : f64,
 }
 
 EventType :: enum {
@@ -158,12 +159,13 @@ Event :: struct {
     time : f64,
 }
 
-simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0) {
+simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64, reqs_sum : f64, reqs_num : int) {
     time : f64 = 0
 
     processes : []Process = {
         { pid = 67 },
         { pid = 420 },
+        { pid = 1337 },
         
         { pid = 1 },
         { pid = 2 },
@@ -174,7 +176,7 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0
         { pid = 7 },
         { pid = 8 },
         { pid = 9 },
-        
+
         { pid = 11 },
         { pid = 12 },
         { pid = 13 },
@@ -184,7 +186,7 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0
         { pid = 17 },
         { pid = 18 },
         { pid = 19 },
-        
+
         { pid = 21 },
         { pid = 22 },
         { pid = 23 },
@@ -354,6 +356,7 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0
                 fmt.panicf("Processing is %v, missing an update somewhere %v", process.processingRemaining, process)
             }
             else {
+                alreadyCreatedTempUpdate = false
                 if process.syscall == .Read && process.work == .Processing {
                     process.work = .None
 
@@ -379,6 +382,9 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0
                         fmt.printfln("    KERNEL: Added request to the scheduler")
 
                         process.work = .Waiting
+                        process.timeSentRequest = time
+
+                        reqs_num += 1
 
                         append(&events, Event{
                             type = .QuantEnd,
@@ -409,6 +415,8 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0
                         cache_add(&cache, Cache_Buffer{ address = process.requestedAddress, sector = process.receivedData })
 
                         process.work = .Waiting
+                        process.timeSentRequest = time
+                        reqs_num += 1
                         append(&events, Event{
                             type = .QuantEnd,
                             time = time + 0,
@@ -597,6 +605,12 @@ simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0
                 (process.requestedAddress == activeRequest.address) or_continue
                 (process.syscall == activeRequest.syscall) or_continue
 
+                if process.syscall == .Write {
+                    (activeRequest.data == process.receivedData) or_continue
+                }
+
+                reqs_sum += (time - process.timeSentRequest)
+
                 process.blocked = true
                 switch process.syscall {
                 case .Read:
@@ -660,11 +674,21 @@ main :: proc () {
         trackCount = COUNT_TRACK,
     }
 
-    // a := simulate(&sch_fifo)
-    // b := simulate(&sch_look)
+    sch_nlook := SchedulerNLOOK{
+        type = .NLOOK,
+        repeats_max = 0,
+        trackCount = COUNT_TRACK,
+        maxQueueLen = 20,
+    }
 
-    // fmt.printfln("FIFO: %v, LOOK: %v", a, b)
+    // a_track, a_waitSum, a_waitNum := simulate(&sch_fifo)
+    // b_track, b_waitSum, b_waitNum := simulate(&sch_look)
+    // c_track, c_waitSum, c_waitNum := simulate(&sch_nlook)
+    //
+    // fmt.printfln("Track times: FIFO: %.2f, LOOK: %.2f, NLOOK: %.2f", a_track, b_track, c_track)
+    // fmt.printfln("Wait times: FIFO: %.2f, LOOK: %.2f, NLOOK: %.2f", a_waitSum / cast(f64)a_waitNum, b_waitSum / cast(f64)b_waitNum, c_waitSum / cast(f64)c_waitNum)
+    // fmt.printfln("Reqs: FIFO: %v, LOOK: %v, NLOOK: %v", a_waitNum, b_waitNum, c_waitNum)
 
 
-    example_sch_nlook()
+    example_cache()
 }
