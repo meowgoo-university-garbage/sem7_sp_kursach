@@ -17,8 +17,8 @@ COUNT_SECTOR            :: 500
 COUNT_TRACK             :: 10000
 COUNT_BUFFER            :: 10
 
-TIME_SWITCH_TRACK       :: 0.5
-TIME_RESET_TRACK        :: 10
+TIME_SWITCH_TRACK       :: 0.5 * 100
+TIME_RESET_TRACK        :: 10  * 100
 
 DRIVE_RPM               :: 7500
 TIME_ROTATION_FULL      :: (1.0 / DRIVE_RPM) * 60 * 1000
@@ -158,30 +158,45 @@ Event :: struct {
     time : f64,
 }
 
-simulate :: proc () {
+simulate :: proc (scheduler : ^Scheduler) -> (accumulatedTrackMovement : f64 = 0) {
     time : f64 = 0
 
     processes : []Process = {
         { pid = 67 },
         { pid = 420 },
         
-        // { pid = 1 },
-        // { pid = 2 },
-        // { pid = 3 },
-        // { pid = 4 },
-        // { pid = 5 },
-        // { pid = 6 },
-        // { pid = 7 },
-        // { pid = 8 },
-        // { pid = 9 },
+        { pid = 1 },
+        { pid = 2 },
+        { pid = 3 },
+        { pid = 4 },
+        { pid = 5 },
+        { pid = 6 },
+        { pid = 7 },
+        { pid = 8 },
+        { pid = 9 },
+        
+        { pid = 11 },
+        { pid = 12 },
+        { pid = 13 },
+        { pid = 14 },
+        { pid = 15 },
+        { pid = 16 },
+        { pid = 17 },
+        { pid = 18 },
+        { pid = 19 },
+        
+        { pid = 21 },
+        { pid = 22 },
+        { pid = 23 },
+        { pid = 24 },
+        { pid = 25 },
+        { pid = 26 },
+        { pid = 27 },
+        { pid = 28 },
+        { pid = 29 },
     }
 
     events : [dynamic]Event
-
-    scheduler_backing := SchedulerFIFO{
-        type = .FIFO,
-    }
-    scheduler := cast(^Scheduler)&scheduler_backing
 
     drive := drive_make(COUNT_TRACK)
 
@@ -209,7 +224,7 @@ simulate :: proc () {
     skipping := false
 
 
-    DISABLE_RANDOM_ORDERS :: true
+    DISABLE_RANDOM_ORDERS :: false
 
     manualOrder := false
     manualOrder_syscall : SyscallType
@@ -471,6 +486,7 @@ simulate :: proc () {
             if ok {
                 dp := cast(DrivePosition)activeRequest.address
                 timeToMove := drive_moveToTrack(drive.headPos, cast(int)dp.track, len(drive.tracks))
+                accumulatedTrackMovement += timeToMove
 
                 fmt.printfln("    KERNEL: Ordering drive controller to get stuff")
                 fmt.printfln("        Moving track will take %.2f", timeToMove)
@@ -614,6 +630,7 @@ simulate :: proc () {
             if ok {
                 dp := cast(DrivePosition)activeRequest.address
                 timeToMove := drive_moveToTrack(drive.headPos, cast(int)dp.track, len(drive.tracks))
+                accumulatedTrackMovement += timeToMove
 
                 fmt.printfln("    KERNEL: Ordering drive controller to get stuff")
                 fmt.printfln("        Moving track will take %.2f", timeToMove)
@@ -628,10 +645,26 @@ simulate :: proc () {
 
     fmt.println()
     fmt.println("End")
+
+    return
 }
 
 main :: proc () {
-    // simulate()
+    sch_fifo := SchedulerFIFO{
+        type = .FIFO,
+    }
+
+    sch_look := SchedulerLOOK{
+        type = .LOOK,
+        repeats_max = 0,
+        trackCount = COUNT_TRACK,
+    }
+
+    // a := simulate(&sch_fifo)
+    // b := simulate(&sch_look)
+
+    // fmt.printfln("FIFO: %v, LOOK: %v", a, b)
+
 
     example_sch_look()
 }

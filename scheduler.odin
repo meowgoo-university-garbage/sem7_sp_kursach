@@ -45,7 +45,11 @@ sch_enqueue_look :: proc (sch : ^SchedulerLOOK, req : Request) {
 }
 
 sch_next_look :: proc (sch : ^SchedulerLOOK) -> (req : Request, ok : bool) {
-    (len(sch.queue) > 0) or_return
+    return sch_next_look_internal(&sch.queue, sch.repeats_max, &sch.repeats_already, &sch.lastTrack, &sch.directionDecreasing, sch.trackCount)
+}
+
+sch_next_look_internal :: proc (queue : ^[dynamic]Request, repeats_max : int, repeats_already, lastTrack : ^int, directionDecreasing : ^bool, trackCount : int) -> (req : Request, ok : bool) {
+    (len(queue) > 0) or_return
 
     bestDist : f64 = 999999999
     best := 0
@@ -53,26 +57,26 @@ sch_next_look :: proc (sch : ^SchedulerLOOK) -> (req : Request, ok : bool) {
 
     isThereAtLeastOneRequestWithDifferentTrack := false
 
-    for r in sch.queue {
+    for r in queue {
         dp := cast(DrivePosition)r.address
         track := cast(int)dp.track
 
-        if track != sch.lastTrack {
+        if track != lastTrack^ {
             isThereAtLeastOneRequestWithDifferentTrack = true
             break
         }
     }
 
-    for r, i in sch.queue {
+    for r, i in queue {
         dp := cast(DrivePosition)r.address
         track := cast(int)dp.track
 
-        if sch.directionDecreasing  && !(track <= sch.lastTrack) { continue }
-        if !sch.directionDecreasing && !(track >= sch.lastTrack) { continue }
+        if directionDecreasing^  && !(track <= lastTrack^) { continue }
+        if !directionDecreasing^ && !(track >= lastTrack^) { continue }
 
-        if track == sch.lastTrack && sch.repeats_already >= sch.repeats_max && isThereAtLeastOneRequestWithDifferentTrack { continue }
+        if track == lastTrack^ && repeats_already^ >= repeats_max && isThereAtLeastOneRequestWithDifferentTrack { continue }
 
-        dist := drive_moveToTrack(sch.lastTrack, track, sch.trackCount)
+        dist := drive_moveToTrack(lastTrack^, track, trackCount)
         if dist < bestDist {
             bestDist = dist
             best = i
@@ -81,13 +85,17 @@ sch_next_look :: proc (sch : ^SchedulerLOOK) -> (req : Request, ok : bool) {
     }
 
     if !foundAny {
-        sch.directionDecreasing = !sch.directionDecreasing
-        return sch_next_look(sch)
+        directionDecreasing^ = !directionDecreasing^
+        return sch_next_look_internal(queue, repeats_max, repeats_already, lastTrack, directionDecreasing, trackCount)
     }
 
-    req, ok = sch.queue[best], true
-    ordered_remove(&sch.queue, best)
-    sch.lastTrack = int(DrivePosition(req.address).track)
+    req, ok = queue[best], true
+    ordered_remove(queue, best)
+    track := int(DrivePosition(req.address).track)
+    if track == lastTrack^ {
+        repeats_already^ += 1
+    }
+    lastTrack^ = track
     return
 }
 
