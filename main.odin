@@ -5,6 +5,8 @@ import "core:os"
 import "core:math/rand"
 import "core:slice"
 import "core:math"
+import "core:text/scanner"
+import "core:strconv"
 
 // NOTE: My group number is 2, therefore my task is
 // (2 % 4) + 1 = 2 + 1 = 3
@@ -130,6 +132,7 @@ Process :: struct {
 }
 
 EventType :: enum {
+    StopSkipping,
     Update,
     QuantEnd,
     TrackDone,
@@ -180,7 +183,9 @@ main :: proc () {
 
     enteredSyscall := false
 
-    for true {
+    skipping := false
+
+    mainLoop: for true {
         enteredSyscall = false
         process := &processes[currentProcess]
 
@@ -191,23 +196,46 @@ main :: proc () {
 
         slice.sort_by_key(events[:], proc (e : Event) -> f64 { return e.time })
         event := events[0]
-        ordered_remove(&events, 0)
 
         timeDelta := event.time - time
         time = event.time
 
-        if timeDelta > 0 {
-            {
-                b : [1]u8
-                os.read(os.stdin, b[:])
-                if b == cast(u8)'q' {
+        if timeDelta > 0 && !skipping {
+            for _ in 0 ..< 1 {
+                b : [1024]u8
+                l, _ := os.read(os.stdin, b[:])
+
+                s : scanner.Scanner
+                scanner.init(&s, transmute(string)(b[:l - 1]))
+
+                if scanner.scan(&s) != scanner.Ident { break }
+                command := scanner.token_text(&s)
+
+                if command == "q" {
                     fmt.println("Quitting")
-                    break
+                    break mainLoop
+                }
+                else if command == "s" {
+                    if scanner.scan(&s) != scanner.Int { break }
+                    ntime := strconv.parse_f64(scanner.token_text(&s)) or_break
+                    ntime -= timeDelta
+
+                    fmt.printfln("SKIPPING %v", ntime)
+
+                    skipping = true
+                    append(&events, Event{
+                        type = .StopSkipping,
+                        time = time + ntime,
+                    })
                 }
             }
+        }
 
+        if timeDelta > 0 {
             fmt.printfln("T: %.4v, %v", time, event.type)
         }
+
+        ordered_remove(&events, 0)
 
         quantElapsed += timeDelta
 
@@ -325,8 +353,8 @@ main :: proc () {
         }
 
         if enteredSyscall && activeRequest.address == ADDRESS_NULL {
-
-            activeRequest, ok := sch_next(scheduler)
+            ok : bool
+            activeRequest, ok = sch_next(scheduler)
             if !ok { activeRequest = {} }
 
             if ok {
@@ -384,6 +412,7 @@ main :: proc () {
         }
 
         switch event.type {
+        case .StopSkipping: skipping = false
         case .Update:
         case .QuantEnd:
         case .TrackDone:
@@ -420,8 +449,22 @@ main :: proc () {
                 }
             }
 
-            activeRequest, ok := sch_next(scheduler)
+            ok : bool
+            activeRequest, ok = sch_next(scheduler)
             if !ok { activeRequest = {} }
+
+            if ok {
+                dp := cast(DrivePosition)activeRequest.address
+                timeToMove := drive_moveToTrack(drive, cast(int)dp.track)
+
+                fmt.printfln("Ordering drive controller to get stuff")
+                fmt.printfln("Moving track will take %.4v", timeToMove)
+
+                append(&events, Event{
+                    type = .TrackDone,
+                    time = time + timeToMove,
+                })
+            }
         }
     }
 
