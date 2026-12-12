@@ -114,15 +114,21 @@ sch_next_look_internal :: proc (queue : ^[dynamic]Request, repeats_max : int, re
 
     if !foundAny {
         directionDecreasing^ = !directionDecreasing^
+        repeats_already^ = 0
         return sch_next_look_internal(queue, repeats_max, repeats_already, lastTrack, directionDecreasing, trackCount)
     }
 
     req, ok = queue[best], true
     ordered_remove(queue, best)
+
     track := int(DrivePosition(req.address).track)
     if track == lastTrack^ {
         repeats_already^ += 1
     }
+    else {
+        repeats_already^ = 0
+    }
+
     lastTrack^ = track
     return
 }
